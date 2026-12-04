@@ -45,6 +45,12 @@ const hms = (ms) => {
 
 const btn = { background: '#0F2030', border: '1px solid #1E3A5A', color: '#CBD5E1', borderRadius: 8, padding: '7px 12px', fontSize: 12, cursor: 'pointer' }
 const primary = { ...btn, background: '#06253044', borderColor: '#06B6D4', color: '#06B6D4', fontWeight: 700 }
+// The two buttons at the top of a meeting: big enough to find in a hurry.
+const big = (c) => ({
+  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+  background: `${c}1F`, border: `1.5px solid ${c}`, color: c, borderRadius: 10,
+  padding: '14px 12px', fontSize: 15, fontWeight: 800, cursor: 'pointer', width: '100%',
+})
 const inp = { background: '#0A1929', border: '1px solid #1E3A5A', color: '#E2E8F0', borderRadius: 6, padding: '4px 6px', fontSize: 12, fontFamily: 'inherit' }
 
 export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
@@ -58,7 +64,11 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
   vocabRef.current = vocab
 
   const [consent, setConsent] = useState(null)
-  const [roomTold, setRoomTold] = useState(false)
+  // Which button was pressed and is waiting on the room-consent confirmation:
+  // 'live' | 'upload' | null. gateOk is the team consent check for that press —
+  // null while it is running.
+  const [confirmFor, setConfirmFor] = useState(null)
+  const [gateOk, setGateOk] = useState(null)
   const [blocked, setBlocked] = useState(false)
 
   const [recording, setRecording] = useState(false)
@@ -107,12 +117,22 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
       if (r.ok) { c = await r.json(); setConsent(c) }
     } catch { /* fall back to what we had */ }
     if (c && !c.allConsented) { setBlocked(true); return false }
-    if (!roomTold) { setErr('Tick the box to confirm everyone in the room knows the meeting is being recorded.'); return false }
     return true
   }
 
+  // Pressing either top button runs the team check straight away and asks the
+  // room question. The team check finishes BEFORE the confirm button can be
+  // pressed, so that click is still a direct user gesture: a file picker opened
+  // after an await is blocked by Safari, which is the reason for the two steps.
+  async function press(kind) {
+    setConfirmFor(kind); setGateOk(null)
+    const ok = await gate()
+    setGateOk(ok)
+    if (!ok) setConfirmFor(null)
+  }
+
   async function startLive() {
-    if (!(await gate())) return
+    setConfirmFor(null)
     try {
       // micRecord's own cap stops the recorder and keeps the audio to itself,
       // so a later stop() would come back empty. Stop it OURSELVES at the limit,
@@ -151,8 +171,8 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
     setRecording(false); setMs(0)
   }
 
-  async function pickFile() {
-    if (!(await gate())) return
+  function pickFile() {
+    setConfirmFor(null)
     if (fileRef.current) fileRef.current.click()
   }
 
@@ -299,18 +319,34 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
             <i style={{ display: 'block', height: '100%', width: `${Math.round(pct * 100)}%`, background: '#06B6D4', transition: 'width .15s' }} />
           </div>
         </div>
+      ) : confirmFor ? (
+        <div>
+          <div style={{ fontSize: 13, color: '#E2E8F0', lineHeight: 1.5, marginBottom: 10 }}>
+            Before you {confirmFor === 'live' ? 'start recording' : 'upload the recording'}: does everyone in the room — including anyone
+            from outside the team — know this meeting is being recorded, and have they agreed?
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button style={{ ...primary, opacity: gateOk ? 1 : 0.5 }} disabled={!gateOk}
+              onClick={confirmFor === 'live' ? startLive : pickFile}>
+              {gateOk === null ? 'Checking team consent…' : confirmFor === 'live' ? 'Yes — start recording' : 'Yes — choose the file'}
+            </button>
+            <button style={btn} onClick={() => setConfirmFor(null)}>Cancel</button>
+          </div>
+        </div>
       ) : (
         <>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12, color: '#CBD5E1', marginBottom: 10, cursor: 'pointer' }}>
-            <input type="checkbox" checked={roomTold} onChange={(e) => setRoomTold(e.target.checked)} />
-            <span>Everyone in the room — including anyone from outside the team — knows this meeting is being recorded and has agreed.</span>
-          </label>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {isRecordingSupported() && <button style={primary} onClick={startLive}>● Record meeting</button>}
-            <button style={btn} onClick={pickFile}>⇪ Write up from a recording file</button>
+          <div style={{ display: 'grid', gridTemplateColumns: isRecordingSupported() ? '1fr 1fr' : '1fr', gap: 10 }}>
+            {isRecordingSupported() && (
+              <button onClick={() => press('live')} style={big('#EF4444')}>
+                <span style={{ fontSize: 18 }}>●</span> Start recording
+              </button>
+            )}
+            <button onClick={() => press('upload')} style={big('#06B6D4')}>
+              <span style={{ fontSize: 18 }}>⇪</span> Upload recording
+            </button>
           </div>
           <div style={{ fontSize: 11, color: '#8A97A9', marginTop: 8, lineHeight: 1.5 }}>
-            The audio is transcribed and written up, then discarded — only the text is kept.
+            The audio is transcribed and written up into this meeting, then discarded — only the text is kept.
             {isMobile ? ' Long recordings process faster on a laptop.' : ''}
           </div>
         </>

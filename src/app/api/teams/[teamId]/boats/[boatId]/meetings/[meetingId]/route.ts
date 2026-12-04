@@ -15,7 +15,7 @@ import { signMeetingDocs } from '@/lib/meetingDocs'
 type Params = { params: { teamId: string; boatId: string; meetingId: string } }
 
 const COLS =
-  'id, team_id, boat_id, held_on, start_min, title, topics, event, location, attendees, ' +
+  'id, team_id, boat_id, held_on, start_min, title, topics, tags, event, location, attendees, ' +
   'discussion, decisions, open_questions, transcript, transcript_meta, documents, ' +
   'sail_ids, rig_tune_ids, created_by_user_id, created_at, updated_at'
 

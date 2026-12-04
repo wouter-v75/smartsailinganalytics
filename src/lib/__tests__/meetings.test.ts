@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canUseMeetings, cleanMeetingPatch, parseActionBullets } from '../meetings'
+import { canUseMeetings, cleanMeetingPatch, cleanTags, parseActionBullets } from '../meetings'
 import { MODES } from '../debriefPrompt'
 
 describe('parseActionBullets', () => {
@@ -73,5 +73,19 @@ describe('gating and prompt', () => {
   it('has a meeting mode whose keys match what the recorder saves', () => {
     expect(MODES.meeting.keys).toEqual(['discussion', 'decisions', 'actions', 'open_questions'])
     expect(MODES.meeting.prompt).toContain('owner:')
+  })
+})
+
+describe('cleanTags', () => {
+  it('trims, strips #, de-duplicates ignoring case and keeps the first spelling', () => {
+    expect(cleanTags([' #J2 recut ', 'j2 RECUT', 'North  Sails', '', null, '##pre-Worlds']))
+      .toEqual(['J2 recut', 'North Sails', 'pre-Worlds'])
+  })
+  it('caps length and count to the 0112 constraint', () => {
+    expect(cleanTags(['x'.repeat(60)])[0]).toHaveLength(40)
+    expect(cleanTags(Array.from({ length: 50 }, (_, i) => `t${i}`))).toHaveLength(30)
+  })
+  it('is accepted by cleanMeetingPatch', () => {
+    expect(cleanMeetingPatch({ tags: ['#rig', 'Rig'] }, { creating: false })).toEqual({ patch: { tags: ['rig'] } })
   })
 })

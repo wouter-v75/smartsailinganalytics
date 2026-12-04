@@ -6,6 +6,7 @@
 //      ?topic=<topic>    one of MEETING_TOPICS
 //      ?event=<name>     meetings held at that regatta; ?event=- for "between regattas"
 //      ?sail=<sailId>    meetings that discussed that sail
+//      ?tag=<tag>        meetings carrying that tag (0112)
 //      ?date=YYYY-MM-DD  meetings held that day (the Day page's strip)
 //   → { meetings: [{ id, held_on, start_min, title, topics, event, location,
 //                    attendees, sail_ids, rig_tune_ids, has_transcript,
@@ -20,7 +21,7 @@ import { getServerSupabase } from '@/lib/supabase/server'
 import { cleanMeetingPatch, DATE_RE, MEETING_TOPICS } from '@/lib/meetings'
 
 const LIST_COLS =
-  'id, held_on, start_min, title, topics, event, location, attendees, sail_ids, rig_tune_ids, ' +
+  'id, held_on, start_min, title, topics, tags, event, location, attendees, sail_ids, rig_tune_ids, ' +
   'decisions, transcript_meta, updated_at, meeting_actions(status)'
 
 type Params = { params: { teamId: string; boatId: string } }
@@ -49,6 +50,9 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const sail = sp.get('sail')
   if (sail) q = q.contains('sail_ids', [sail])
+
+  const tag = sp.get('tag')
+  if (tag) q = q.contains('tags', [tag])
 
   const date = sp.get('date')
   if (date) {

@@ -64,12 +64,66 @@ function TopicChip({ t, on, onClick }) {
   )
 }
 
+// A row of removable chips and an "Add …" button that turns into a text box.
+// Enter or comma adds (several at once if pasted comma-separated), Escape or
+// blur closes. Saves through onChange straight away — no Edit mode needed.
+function ChipAdder({ items, onChange, addLabel, placeholder, suggestions = [], listId, colour = '#94A3B8', prefix = '', emptyText }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const lower = new Set(items.map((x) => x.toLowerCase()))
+  const commit = (raw) => {
+    const add = raw.split(',').map((x) => x.trim().replace(/^#+/, '')).filter((x) => x && !lower.has(x.toLowerCase()))
+    if (add.length) onChange([...items, ...add])
+    setText('')
+  }
+  return (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      {!items.length && !open && emptyText && <span style={{ fontSize: 12, color: '#64748B' }}>{emptyText}</span>}
+      {items.map((x) => (
+        <span key={x} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: colour, border: `1px solid ${colour}66`, borderRadius: 999, padding: '2px 4px 2px 10px' }}>
+          {prefix}{x}
+          <button type="button" title="Remove" onClick={() => onChange(items.filter((y) => y !== x))}
+            style={{ background: 'none', border: 'none', color: '#64748B', cursor: 'pointer', fontSize: 12, padding: '0 4px' }}>✕</button>
+        </span>
+      ))}
+      {open ? (
+        <>
+          <input autoFocus list={listId} value={text} placeholder={placeholder}
+            onChange={(e) => { const v = e.target.value; if (v.endsWith(',')) commit(v); else setText(v) }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); commit(text) }
+              if (e.key === 'Escape') { setText(''); setOpen(false) }
+            }}
+            onBlur={() => { if (text.trim()) commit(text); setOpen(false) }}
+            style={{ ...input, padding: '3px 8px', fontSize: 12, width: 200 }} />
+          <datalist id={listId}>
+            {suggestions.filter((x) => !lower.has(x.toLowerCase())).map((x) => <option key={x} value={x} />)}
+          </datalist>
+        </>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)}
+          style={{ ...btn, padding: '3px 10px', fontSize: 12, borderStyle: 'dashed', color: colour }}>
+          + {addLabel}
+        </button>
+      )}
+    </div>
+  )
+}
+
 // ── Shared reference data: sails, rig tunes, regattas, crew names ───────────
 function useRefData(teamId, boatId) {
   const [sails, setSails] = useState([])
   const [tunes, setTunes] = useState([])
   const [sessions, setSessions] = useState([])
   const [crew, setCrew] = useState([])
+  const [used, setUsed] = useState({ tags: [], attendees: [] })
+  // Tags and attendee names already in use — re-read after a meeting changes so
+  // a tag added on one meeting is suggested on the next.
+  const reloadUsed = useCallback(() => {
+    fetch(`/api/teams/${teamId}/boats/${boatId}/meetings/tags`).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j) setUsed({ tags: j.tags || [], attendees: j.attendees || [] }) }).catch(() => {})
+  }, [teamId, boatId])
+  useEffect(() => { reloadUsed() }, [reloadUsed])
   useEffect(() => {
     let off = false
     fetch(`/api/teams/${teamId}/sails?boat_id=${boatId}`).then((r) => (r.ok ? r.json() : { sails: [] }))
@@ -84,7 +138,13 @@ function useRefData(teamId, boatId) {
   const events = useMemo(() => Array.from(new Set(sessions.map((s) => s.event).filter(Boolean))).sort(), [sessions])
   // The regatta a date falls in, if any — the default for a meeting held that day.
   const eventOn = useCallback((date) => (sessions.find((s) => s.date === date && s.event) || {}).event || null, [sessions])
-  return { sails, tunes, events, eventOn, crew }
+  // Crew from the boat glossary plus everyone who has attended before.
+  const people = useMemo(() => {
+    const m = new Map()
+    for (const n of [...crew, ...used.attendees]) if (n && !m.has(n.toLowerCase())) m.set(n.toLowerCase(), n)
+    return Array.from(m.values()).sort((a, b) => a.localeCompare(b))
+  }, [crew, used.attendees])
+  return { sails, tunes, events, eventOn, crew, people, tagsInUse: used.tags, reloadUsed }
 }
 
 export default function MeetingsView({ teamId, boatId, isMobile, initialMeetingId, initialNewDate, onConsumeInitial }) {
@@ -153,6 +213,7 @@ function MeetingList({ base, refData, isMobile, onOpen }) {
   const [topic, setTopic] = useState(null)
   const [event, setEvent] = useState('')
   const [sail, setSail] = useState('')
+  const [tag, setTag] = useState('')
   const [rows, setRows] = useState(null)
   const [err, setErr] = useState(null)
 
@@ -162,6 +223,7 @@ function MeetingList({ base, refData, isMobile, onOpen }) {
     if (topic) p.set('topic', topic)
     if (event) p.set('event', event)
     if (sail) p.set('sail', sail)
+    if (tag) p.set('tag', tag)
     let off = false
     // Debounced: the search box fires on every keystroke.
     const t = setTimeout(() => {
@@ -173,7 +235,7 @@ function MeetingList({ base, refData, isMobile, onOpen }) {
       }).catch((e) => { if (!off) { setErr(e.message); setRows([]) } })
     }, q ? 300 : 0)
     return () => { off = true; clearTimeout(t) }
-  }, [base, q, topic, event, sail])
+  }, [base, q, topic, event, sail, tag])
 
   const sailName = (id) => (refData.sails.find((s) => s.id === id) || {}).name
 
@@ -193,6 +255,12 @@ function MeetingList({ base, refData, isMobile, onOpen }) {
             {refData.sails.filter((s) => !s.retired).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         )}
+        {refData.tagsInUse.length > 0 && (
+          <select value={tag} onChange={(e) => setTag(e.target.value)} style={input}>
+            <option value="">Any tag</option>
+            {refData.tagsInUse.map((t) => <option key={t.tag} value={t.tag}>#{t.tag} ({t.count})</option>)}
+          </select>
+        )}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {MEETING_TOPICS.map(([k]) => <TopicChip key={k} t={k} on={topic === k} onClick={() => setTopic(topic === k ? null : k)} />)}
@@ -202,7 +270,7 @@ function MeetingList({ base, refData, isMobile, onOpen }) {
       {rows === null && <div style={{ color: '#8A97A9', fontSize: 13 }}>Loading…</div>}
       {rows && rows.length === 0 && !err && (
         <div style={{ ...card, color: '#8A97A9', fontSize: 13 }}>
-          {q || topic || event || sail ? 'No meetings match.' : 'No meetings yet. Start one with “+ New meeting”, then record it or type the notes.'}
+          {q || topic || event || sail || tag ? 'No meetings match.' : 'No meetings yet. Start one with “+ New meeting”, then record it or type the notes.'}
         </div>
       )}
       <div style={{ display: 'grid', gap: 10 }}>
@@ -222,6 +290,7 @@ function MeetingList({ base, refData, isMobile, onOpen }) {
               <div style={{ fontSize: 15, fontWeight: 800, margin: '4px 0 6px' }}>{m.title}</div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {(m.topics || []).map((t) => <TopicChip key={t} t={t} on />)}
+                {(m.tags || []).map((t) => <span key={t} style={{ fontSize: 11, color: '#A3B8CC' }}>#{t}</span>)}
                 {(m.sail_ids || []).map((id) => sailName(id) && (
                   <span key={id} style={{ fontSize: 11, color: '#06B6D4', border: '1px solid #164E63', borderRadius: 6, padding: '1px 6px' }}>{sailName(id)}</span>
                 ))}
@@ -305,7 +374,6 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(null)
   const [saving, setSaving] = useState(false)
-  const [showRecorder, setShowRecorder] = useState(false)
   const [showTx, setShowTx] = useState(false)
   const [uploading, setUploading] = useState(false)
 
@@ -329,7 +397,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
 
   const toDraft = (mm) => ({
     title: mm.title, held_on: mm.held_on, start: minToHHMM(mm.start_min), topics: mm.topics || [],
-    event: mm.event || '', location: mm.location || '', attendees: (mm.attendees || []).join(', '),
+    event: mm.event || '', location: mm.location || '',
     sail_ids: mm.sail_ids || [], rig_tune_ids: mm.rig_tune_ids || [],
     discussion: mm.discussion || '', decisions: mm.decisions || '', open_questions: mm.open_questions || '',
   })
@@ -348,7 +416,6 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
       await patch({
         title: draft.title, held_on: draft.held_on, start_min: hhmmToMin(draft.start), topics: draft.topics,
         event: draft.event || null, location: draft.location || null,
-        attendees: draft.attendees.split(',').map((s) => s.trim()).filter(Boolean),
         sail_ids: draft.sail_ids, rig_tune_ids: draft.rig_tune_ids,
         discussion: draft.discussion, decisions: draft.decisions, open_questions: draft.open_questions,
       })
@@ -373,8 +440,17 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
       })
       if (!res.ok) throw new Error('the notes were saved, but the actions were not — add them by hand')
     }
-    setShowRecorder(false)
-    await load()
+    const fresh = await load()
+    // A recording made while the header is open in Edit must not be wiped by
+    // the next Save, which sends the sections from the draft.
+    if (fresh) setDraft((d) => (d ? { ...d, discussion: fresh.discussion || '', decisions: fresh.decisions || '', open_questions: fresh.open_questions || '' } : d))
+  }
+
+  // Attendees and tags save on every change, outside Edit mode.
+  async function saveList(key, list) {
+    setM((x) => ({ ...x, [key]: list }))
+    try { await patch({ [key]: list }); refData.reloadUsed() }
+    catch (e) { setErr(e.message); load() }
   }
 
   async function addAction() {
@@ -466,6 +542,9 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
       </div>
       {err && <div style={{ color: '#F87171', fontSize: 12 }}>{err}</div>}
 
+      {/* ── Recording: the first thing on the page ── */}
+      <MeetingRecorder teamId={teamId} boatId={boatId} isMobile={isMobile} onSave={onRecorded} />
+
       {/* ── Header ── */}
       <div style={card}>
         {editing ? (
@@ -506,11 +585,6 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {MEETING_TOPICS.map(([k]) => <TopicChip key={k} t={k} on={draft.topics.includes(k)} onClick={() => toggleIn('topics', k)} />)}
               </div>
-            </div>
-            <div>
-              <span style={label}>Attendees (comma-separated — include people from outside the team)</span>
-              <input list="meeting-crew" value={draft.attendees} onChange={(e) => set('attendees', e.target.value)} style={{ ...input, width: '100%' }} />
-              <datalist id="meeting-crew">{refData.crew.map((c) => <option key={c} value={c} />)}</datalist>
             </div>
             {refData.sails.length > 0 && (
               <div>
@@ -566,24 +640,25 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
                 </span>
               ))}
             </div>
-            {m.attendees && m.attendees.length > 0 && (
-              <div style={{ fontSize: 12, color: '#CBD5E1', marginTop: 8 }}><span style={{ color: '#8A97A9' }}>Attendees: </span>{m.attendees.join(', ')}</div>
-            )}
           </>
         )}
       </div>
 
-      {/* ── Recorder ── */}
-      {!editing && (showRecorder ? (
+      {/* ── Attendees & tags — live, in or out of Edit ── */}
+      <div style={{ ...card, display: 'grid', gap: 12 }}>
         <div>
-          <MeetingRecorder teamId={teamId} boatId={boatId} isMobile={isMobile} onSave={onRecorded} />
-          <button style={{ ...btn, marginTop: 6, fontSize: 11 }} onClick={() => setShowRecorder(false)}>Close recorder</button>
+          <span style={label}>Attendees</span>
+          <ChipAdder items={m.attendees || []} onChange={(l) => saveList('attendees', l)}
+            addLabel="Add meeting attendees" placeholder="Name — Enter to add" listId="meeting-people"
+            suggestions={refData.people} colour="#CBD5E1" emptyText="No attendees yet." />
         </div>
-      ) : (
-        <button style={{ ...btn, borderColor: '#06B6D4', color: '#06B6D4', fontWeight: 700, justifySelf: 'start' }} onClick={() => setShowRecorder(true)}>
-          🎙 Record or write up from audio
-        </button>
-      ))}
+        <div>
+          <span style={label}>Tags</span>
+          <ChipAdder items={m.tags || []} onChange={(l) => saveList('tags', l)}
+            addLabel="Add tags" placeholder="e.g. J2 recut — Enter to add" listId="meeting-tags"
+            suggestions={refData.tagsInUse.map((t) => t.tag)} colour="#A3B8CC" prefix="#" emptyText="No tags yet." />
+        </div>
+      </div>
 
       {/* ── Write-up ── */}
       <div style={{ display: 'grid', gap: 14, gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr' }}>
@@ -614,6 +689,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
 
       {/* ── Actions ── */}
       <div style={card}>
+        <datalist id="meeting-people-owners">{refData.people.map((c) => <option key={c} value={c} />)}</datalist>
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 800, flex: 1 }}>Actions</div>
           <button style={btn} onClick={addAction}>+ Add</button>
@@ -626,7 +702,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
               <input type="checkbox" checked={a.status === 'done'} onChange={() => updateAction(a, { status: a.status === 'done' ? 'open' : 'done' })} />
               <input defaultValue={a.body} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== a.body) updateAction(a, { body: v }) }}
                 style={{ ...input, flex: 1, minWidth: 160, padding: '4px 6px', fontSize: 12, textDecoration: a.status === 'done' ? 'line-through' : 'none', color: a.status === 'done' ? '#64748B' : '#E2E8F0' }} />
-              <input list="meeting-crew" defaultValue={a.owner || ''} placeholder="owner"
+              <input list="meeting-people-owners" defaultValue={a.owner || ''} placeholder="owner"
                 onBlur={(e) => { const v = e.target.value.trim(); if (v !== (a.owner || '')) updateAction(a, { owner: v || null }) }}
                 style={{ ...input, width: 120, padding: '4px 6px', fontSize: 12 }} />
               <input type="date" value={a.due_on || ''} onChange={(e) => updateAction(a, { due_on: e.target.value || null })}

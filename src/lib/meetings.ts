@@ -26,7 +26,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Columns a client may write on a meeting. Everything else is the server's. */
 export const MEETING_WRITABLE = [
-  'held_on', 'start_min', 'title', 'topics', 'event', 'location', 'attendees',
+  'held_on', 'start_min', 'title', 'topics', 'tags', 'event', 'location', 'attendees',
   'discussion', 'decisions', 'open_questions', 'transcript', 'transcript_meta',
   'sail_ids', 'rig_tune_ids',
 ] as const
@@ -40,6 +40,21 @@ const strList = (v: unknown, maxItems: number, maxLen: number): string[] =>
   Array.from(new Set((Array.isArray(v) ? v : [])
     .map((x) => String(x ?? '').trim().slice(0, maxLen))
     .filter(Boolean))).slice(0, maxItems)
+
+/** Trim, drop a leading '#', cap at 40 chars, de-duplicate ignoring case
+ *  (first spelling wins), at most 30 — the 0112 constraint. */
+export function cleanTags(v: unknown): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const x of Array.isArray(v) ? v : []) {
+    const t = String(x ?? '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').slice(0, 40).trim()
+    if (!t || seen.has(t.toLowerCase())) continue
+    seen.add(t.toLowerCase())
+    out.push(t)
+    if (out.length >= 30) break
+  }
+  return out
+}
 
 /**
  * Normalise a client patch into exactly the columns 0111 accepts, or an error.
@@ -79,6 +94,9 @@ export function cleanMeetingPatch(body: Record<string, unknown>, { creating }: {
         break
       case 'attendees':
         patch.attendees = strList(v, 40, 80)
+        break
+      case 'tags':
+        patch.tags = cleanTags(v)
         break
       case 'discussion':
       case 'decisions':
