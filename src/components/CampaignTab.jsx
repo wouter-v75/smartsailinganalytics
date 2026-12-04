@@ -1,6 +1,6 @@
 // Campaign tab — the team's operating system for the work-up.
 //
-// Sub-tabs: Plan (global calendar, built here) · Backlog · Day.
+// Sub-tabs: Regattas · Day · Meetings (technical meetings, coach/TL3/team manager only).
 // Available to every team. Per-team isolation is enforced by RLS on all
 // campaign tables (team_id + boat_id scoping). Teams that haven't seeded
 // sub-teams just see an empty list in the Backlog filter chips.
@@ -20,6 +20,8 @@ import { generateThumbnail } from '../lib/photoStore'
 import { RichText, FormatHint } from './RichText'
 import AudioBrief from './AudioBrief'
 import NoteRecorder from './NoteRecorder'
+import MeetingsView, { DayMeetingsCard } from './meetings/MeetingsView'
+import { canUseMeetings } from '../lib/meetings'
 import { myComments } from '../lib/tagging/comments'
 // A debrief box that scrolls inside itself reads as a note that stops
 // mid-sentence — see ui/auto-textarea.
@@ -129,6 +131,12 @@ export default function CampaignTab({ teamId, boatId, role, config, isMobile, on
   // date. DayView consumes pendingDayDate via initialDate (one-shot consume).
   const [pendingDayDate, setPendingDayDate] = useState(null)
   const onOpenDay = (date) => { setSub('day'); setPendingDayDate(date) }
+  // Technical meetings (0111) — coach / TL3 / team_manager only, as RLS has it.
+  // The Day page's meetings card jumps here to open one or to start one that day.
+  const showMeetings = canUseMeetings(role)
+  const [pendingMeeting, setPendingMeeting] = useState(null) // { id } | { newDate }
+  const onOpenMeeting = (id) => { setSub('meetings'); setPendingMeeting({ id }) }
+  const onNewMeeting = (date) => { setSub('meetings'); setPendingMeeting({ newDate: date }) }
   const canEditDates = ['admin', 'team_manager'].includes(role)
   const canSeeTesting = ['admin', 'team_manager', 'coach', 'tl3', 'consultant'].includes(role)
 
@@ -187,6 +195,7 @@ export default function CampaignTab({ teamId, boatId, role, config, isMobile, on
         <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
           {subTab('regattas', 'Regattas')}
           {subTab('day', 'Day')}
+          {showMeetings && subTab('meetings', 'Meetings')}
           <div style={{ flex: 1 }} />
           {/* Boat selector — visible whenever the user can see >1 boat on the
               team. The Plan is team-wide regardless of selection; Day and
@@ -251,6 +260,20 @@ export default function CampaignTab({ teamId, boatId, role, config, isMobile, on
           activeBoatName={activeBoatName}
           initialDate={pendingDayDate}
           onConsumeInitialDate={() => setPendingDayDate(null)}
+          onOpenMeeting={showMeetings ? onOpenMeeting : null}
+          onNewMeeting={showMeetings ? onNewMeeting : null}
+        />
+      )}
+      {effSub === 'meetings' && showMeetings && (
+        // Meetings belong to one boat: with "Both boats" selected they follow
+        // the active membership's boat, as the Day view does.
+        <MeetingsView
+          teamId={teamId}
+          boatId={scopeAll ? boatId : boatScope}
+          isMobile={isMobile}
+          initialMeetingId={pendingMeeting?.id || null}
+          initialNewDate={pendingMeeting?.newDate || null}
+          onConsumeInitial={() => setPendingMeeting(null)}
         />
       )}
     </div>
@@ -269,7 +292,7 @@ const EDIT_ROLES = ['admin', 'team_manager', 'coach', 'tl3']
 // ── Day sub-tab ──────────────────────────────────────────────────────────────
 const safeName = (n) => n.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)
 
-function DayView({ teamId, boatId, role, canEditPlan, isMobile, onOpenVideo, onOpenItem, scopeAll, activeBoatName, initialDate, onConsumeInitialDate }) {
+function DayView({ teamId, boatId, role, canEditPlan, isMobile, onOpenVideo, onOpenItem, scopeAll, activeBoatName, initialDate, onConsumeInitialDate, onOpenMeeting, onNewMeeting }) {
   const [date, setDate] = useState(initialDate || todayStr())
   // A non-null `initialDate` from the parent means "jump to this date".
   // Consume it once so subsequent in-tab navigations aren't overridden.
@@ -432,6 +455,15 @@ function DayView({ teamId, boatId, role, canEditPlan, isMobile, onOpenVideo, onO
           canEdit={canEditDebrief} isMobile={isMobile} onOpenVideo={onOpenVideo} onOpenItem={onOpenItem}
         />
       </div>
+
+      {/* Technical meetings held this day (0111) — only for the tier that can
+          see them; the meeting itself opens in the Meetings sub-tab. */}
+      {onOpenMeeting && onNewMeeting && (
+        <div style={{ marginTop: 14 }}>
+          <DayMeetingsCard teamId={teamId} boatId={boatId} date={date}
+            onOpenMeeting={onOpenMeeting} onNewMeeting={onNewMeeting} />
+        </div>
+      )}
 
       {/* Row 3 — what I said on the water | what I want to raise tonight.
           Both are MINE, which is what makes them different from the two cards

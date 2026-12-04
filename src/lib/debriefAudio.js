@@ -216,7 +216,8 @@ export function describeSilentParts(silent, parts, durationSec, chunkSeconds = C
 // The display going to sleep is exactly what suspends the network mid-upload, so
 // hold a screen wake lock for the run. Best-effort: not every browser has it, and
 // the lock is dropped whenever the tab is hidden — take it again on the way back.
-async function holdWakeLock() {
+// Exported: the meeting recorder holds it for the whole of a live recording.
+export async function holdWakeLock() {
   if (typeof navigator === 'undefined' || !navigator.wakeLock) return () => {}
   let lock = null
   const take = async () => { try { lock = await navigator.wakeLock.request('screen') } catch { lock = null } }

@@ -103,6 +103,32 @@ Return ONLY valid JSON (no markdown fences, no prose outside the JSON) with EXAC
 ${RULES}`,
   },
 
+  // ── A technical meeting ───────────────────────────────────────────────────
+  // Sails / rig / boat / performance, often with the sailmaker, designer or
+  // spar builder in the room, held at a regatta or months away from one. Not
+  // tied to a sailing day, so there is no "what happened on the water" to
+  // organise around: the substance is what was proposed, what was decided, and
+  // who now owes what. Actions come back in a fixed one-line shape because the
+  // review panel offers each as a tracked item (src/lib/meetings.ts parses it).
+  meeting: {
+    keys: ['discussion', 'decisions', 'actions', 'open_questions'],
+    prompt: `You are writing up a sailing team's TECHNICAL MEETING for a performance-analysis app. The meeting is about optimising the boat — sails, rig, hull and appendages, systems, or performance analysis — and may include outside specialists such as a sailmaker, designer, spar builder or analyst.
+
+${CONTEXT}
+
+Return ONLY valid JSON (no markdown fences, no prose outside the JSON) with EXACTLY these four keys, each a markdown string:
+  "discussion"      — The full working note of what was discussed, under short bold sub-headers by SUBJECT, and only the subjects the meeting actually covered: one sub-header per sail discussed, titled by its code as spoken ("**<sail code>**"), and others such as "**Rig**", "**Hull & appendages**", "**Systems**", "**Performance data**", "**Inventory & schedule**". Under each, "- " bullets carrying the measurements, settings, observations (photos, lidar, data), options weighed, and comparisons to other boats or previous versions, with their numbers.
+  "decisions"       — Only what the meeting actually DECIDED, one "- " bullet each, with the specifics needed to act on it (the sail, the setting and value, the change to the design, the version). If nothing was decided, "Nothing recorded."
+  "actions"         — Only work the meeting handed out, one per line, in EXACTLY this shape:
+                        "- <what is to be done> — owner: <name as spoken, or 'not decided'> — due: <YYYY-MM-DD, or 'none'>"
+                      Give a due date ONLY if the transcript states a calendar date; never convert "next week" or "before the regatta" into a date — put such timing into the task text instead and write "due: none". If no work was handed out, "Nothing recorded."
+  "open_questions"  — Points argued and NOT settled, each with the positions taken and what (if anything) was agreed to settle it — a test, a measurement, a question for the sailmaker. If none, "Nothing recorded."
+
+Say each point ONCE: a decision goes under "decisions" and is not repeated in "discussion"; the discussion may refer to it in a few words.
+
+${RULES}`,
+  },
+
   // ── A dictated note, not a meeting ────────────────────────────────────────
   // One person talking into a phone on the dock. Everything in RULES about
   // speaker labels, covering every topic and not guessing who said what is
