@@ -233,6 +233,13 @@ export async function holdWakeLock() {
 // Same retry as the chunks: this is the last step after minutes of work, so a
 // dropped connection here should not cost the whole transcript.
 async function summarise(transcript, mode, glossaryExtra) {
+  return summariseText(transcript, mode, glossaryExtra)
+}
+
+// Exported for written text that never went through the recogniser — pasted
+// meeting notes (Meetings → "Paste meeting notes" → SSA AI Mistral summarise).
+// Same endpoint, same retries, same Mistral model as a recording's write-up.
+export async function summariseText(transcript, mode, glossaryExtra) {
   let lastErr = null
   for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
     if (attempt) { await waitOnline(); await sleep(RETRY_DELAYS[attempt - 1]) }

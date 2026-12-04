@@ -14,13 +14,15 @@ import { RichText, FormatHint } from '../RichText'
 import { AutoTextarea } from '../ui/auto-textarea'
 import { uploadBlobToStorage } from '../../lib/bunny-storage-upload'
 import { generateThumbnail } from '../../lib/photoStore'
-import { loadBoatVocab } from '../../lib/boatVocab'
 import { MEETING_TOPICS } from '../../lib/meetings'
 import MeetingRecorder from './MeetingRecorder'
 
 const TOPIC_LABEL = Object.fromEntries(MEETING_TOPICS)
 const TOPIC_COLOUR = { sails: '#06B6D4', rig: '#F59E0B', boat: '#A78BFA', systems: '#10B981', performance: '#F472B6', other: '#94A3B8' }
-const SECTIONS = [['decisions', 'Decisions'], ['discussion', 'Discussion'], ['open_questions', 'Open questions']]
+// Meeting notes first: the notes as written (typed or pasted), kept verbatim.
+// The three below are the write-up — from a recording or from those notes.
+const SECTIONS = [['notes', 'Meeting notes'], ['decisions', 'Decisions'], ['discussion', 'Discussion'], ['open_questions', 'Open questions']]
+const FULL_WIDTH = new Set(['notes', 'discussion'])
 
 const card = { background: '#0A1929', border: '1px solid #1E3A5A', borderRadius: 12, padding: 14 }
 const btn = { background: '#0F2030', border: '1px solid #1E3A5A', color: '#CBD5E1', borderRadius: 8, padding: '6px 12px', fontSize: 12, cursor: 'pointer' }
@@ -115,13 +117,12 @@ function useRefData(teamId, boatId) {
   const [sails, setSails] = useState([])
   const [tunes, setTunes] = useState([])
   const [sessions, setSessions] = useState([])
-  const [crew, setCrew] = useState([])
-  const [used, setUsed] = useState({ tags: [], attendees: [] })
+  const [used, setUsed] = useState({ tags: [], crew: [] })
   // Tags and attendee names already in use — re-read after a meeting changes so
   // a tag added on one meeting is suggested on the next.
   const reloadUsed = useCallback(() => {
     fetch(`/api/teams/${teamId}/boats/${boatId}/meetings/tags`).then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (j) setUsed({ tags: j.tags || [], attendees: j.attendees || [] }) }).catch(() => {})
+      .then((j) => { if (j) setUsed({ tags: j.tags || [], crew: j.crew || [] }) }).catch(() => {})
   }, [teamId, boatId])
   useEffect(() => { reloadUsed() }, [reloadUsed])
   useEffect(() => {
@@ -132,19 +133,15 @@ function useRefData(teamId, boatId) {
       .then((j) => { if (!off) setTunes(j.rigTunes || []) }).catch(() => {})
     fetch(`/api/teams/${teamId}/boats/${boatId}/campaign/calendar`).then((r) => (r.ok ? r.json() : { sessions: [] }))
       .then((j) => { if (!off) setSessions(j.sessions || []) }).catch(() => {})
-    loadBoatVocab(teamId, boatId).then((v) => { if (!off) setCrew((v && v.crew) || []) })
     return () => { off = true }
   }, [teamId, boatId])
   const events = useMemo(() => Array.from(new Set(sessions.map((s) => s.event).filter(Boolean))).sort(), [sessions])
   // The regatta a date falls in, if any — the default for a meeting held that day.
   const eventOn = useCallback((date) => (sessions.find((s) => s.date === date && s.event) || {}).event || null, [sessions])
-  // Crew from the boat glossary plus everyone who has attended before.
-  const people = useMemo(() => {
-    const m = new Map()
-    for (const n of [...crew, ...used.attendees]) if (n && !m.has(n.toLowerCase())) m.set(n.toLowerCase(), n)
-    return Array.from(m.values()).sort((a, b) => a.localeCompare(b))
-  }, [crew, used.attendees])
-  return { sails, tunes, events, eventOn, crew, people, tagsInUse: used.tags, reloadUsed }
+  // Attendee and action-owner suggestions: the crew list ONLY — the team's own
+  // SSA members (0113). NOT the debrief glossary: that is the recogniser's word
+  // list and carries rival crew and suppliers so their names are spelt right.
+  return { sails, tunes, events, eventOn, people: used.crew, tagsInUse: used.tags, reloadUsed }
 }
 
 export default function MeetingsView({ teamId, boatId, isMobile, initialMeetingId, initialNewDate, onConsumeInitial }) {
@@ -389,7 +386,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
   // the placeholder title is there to satisfy NOT NULL, not to be kept.
   useEffect(() => {
     load().then((mm) => {
-      if (mm && mm.title === 'New technical meeting' && !mm.discussion && !mm.decisions) {
+      if (mm && mm.title === 'New technical meeting' && !mm.notes && !mm.discussion && !mm.decisions) {
         setDraft(toDraft(mm)); setEditing(true)
       }
     })
@@ -399,7 +396,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
     title: mm.title, held_on: mm.held_on, start: minToHHMM(mm.start_min), topics: mm.topics || [],
     event: mm.event || '', location: mm.location || '',
     sail_ids: mm.sail_ids || [], rig_tune_ids: mm.rig_tune_ids || [],
-    discussion: mm.discussion || '', decisions: mm.decisions || '', open_questions: mm.open_questions || '',
+    notes: mm.notes || '', discussion: mm.discussion || '', decisions: mm.decisions || '', open_questions: mm.open_questions || '',
   })
 
   async function patch(body) {
@@ -417,23 +414,28 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
         title: draft.title, held_on: draft.held_on, start_min: hhmmToMin(draft.start), topics: draft.topics,
         event: draft.event || null, location: draft.location || null,
         sail_ids: draft.sail_ids, rig_tune_ids: draft.rig_tune_ids,
-        discussion: draft.discussion, decisions: draft.decisions, open_questions: draft.open_questions,
+        notes: draft.notes, discussion: draft.discussion, decisions: draft.decisions, open_questions: draft.open_questions,
       })
       setEditing(false)
     } catch (e) { setErr(e.message) } finally { setSaving(false) }
   }
 
   // The recorder's result is ADDED to what the meeting already holds.
-  async function onRecorded({ fields, actions: proposed, transcript, meta }) {
+  // From a recording (transcript set) or pasted notes (notes set, with or
+  // without the AI write-up in fields). Everything is ADDED to what is there.
+  async function onRecorded({ fields, actions: proposed, transcript, meta, notes }) {
     const cur = (await load()) || m
-    const tx = cur.transcript ? `${cur.transcript.trimEnd()}\n\n— — —\n\n${transcript}` : transcript
-    await patch({
+    const body = {
       discussion: appendText(cur.discussion, fields.discussion),
       decisions: appendText(cur.decisions, fields.decisions),
       open_questions: appendText(cur.open_questions, fields.open_questions),
-      transcript: tx,
-      transcript_meta: meta,
-    })
+    }
+    if (notes) body.notes = appendText(cur.notes, notes)
+    if (transcript) {
+      body.transcript = cur.transcript ? `${cur.transcript.trimEnd()}\n\n— — —\n\n${transcript}` : transcript
+      body.transcript_meta = meta
+    }
+    await patch(body)
     if (proposed.length) {
       const res = await fetch(`${url}/actions`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actions: proposed }),
@@ -443,7 +445,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
     const fresh = await load()
     // A recording made while the header is open in Edit must not be wiped by
     // the next Save, which sends the sections from the draft.
-    if (fresh) setDraft((d) => (d ? { ...d, discussion: fresh.discussion || '', decisions: fresh.decisions || '', open_questions: fresh.open_questions || '' } : d))
+    if (fresh) setDraft((d) => (d ? { ...d, notes: fresh.notes || '', discussion: fresh.discussion || '', decisions: fresh.decisions || '', open_questions: fresh.open_questions || '' } : d))
   }
 
   // Attendees and tags save on every change, outside Edit mode.
@@ -663,7 +665,7 @@ function MeetingDetail({ base, id, teamId, boatId, refData, isMobile, onBack }) 
       {/* ── Write-up ── */}
       <div style={{ display: 'grid', gap: 14, gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr' }}>
         {SECTIONS.map(([k, title]) => (
-          <div key={k} style={{ ...card, gridColumn: !isMobile && k === 'discussion' ? '1 / -1' : 'auto' }}>
+          <div key={k} style={{ ...card, gridColumn: !isMobile && FULL_WIDTH.has(k) ? '1 / -1' : 'auto' }}>
             <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 8 }}>{title}</div>
             {editing ? (
               <>

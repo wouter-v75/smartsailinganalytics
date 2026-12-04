@@ -27,7 +27,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Columns a client may write on a meeting. Everything else is the server's. */
 export const MEETING_WRITABLE = [
   'held_on', 'start_min', 'title', 'topics', 'tags', 'event', 'location', 'attendees',
-  'discussion', 'decisions', 'open_questions', 'transcript', 'transcript_meta',
+  'notes', 'discussion', 'decisions', 'open_questions', 'transcript', 'transcript_meta',
   'sail_ids', 'rig_tune_ids',
 ] as const
 
@@ -98,6 +98,7 @@ export function cleanMeetingPatch(body: Record<string, unknown>, { creating }: {
       case 'tags':
         patch.tags = cleanTags(v)
         break
+      case 'notes':
       case 'discussion':
       case 'decisions':
       case 'open_questions':

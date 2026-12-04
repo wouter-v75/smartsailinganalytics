@@ -16,7 +16,7 @@ type Params = { params: { teamId: string; boatId: string; meetingId: string } }
 
 const COLS =
   'id, team_id, boat_id, held_on, start_min, title, topics, tags, event, location, attendees, ' +
-  'discussion, decisions, open_questions, transcript, transcript_meta, documents, ' +
+  'notes, discussion, decisions, open_questions, transcript, transcript_meta, documents, ' +
   'sail_ids, rig_tune_ids, created_by_user_id, created_at, updated_at'
 
 export async function GET(_req: NextRequest, { params }: Params) {

@@ -18,9 +18,18 @@
 // in the room who are NOT users — the sailmaker, the designer — so the recorder
 // additionally asks the person pressing record to confirm the room was told.
 //
-// Props: { teamId, boatId, isMobile, onSave({ fields, actions, transcript, meta }) => Promise }
+// PASTED NOTES. The third button takes notes as written (someone's laptop, a
+// shared doc) — no audio, so no consent step. "Save notes" files them verbatim
+// in the meeting's Meeting notes section; "SSA AI Mistral summarise" also runs
+// them through the same Mistral write-up as a recording and opens the same
+// review panel, so Decisions / Discussion / Open questions / Actions are filled
+// the same way whichever route the meeting came in by.
+//
+// Props: { teamId, boatId, isMobile,
+//          onSave({ fields, actions, transcript, meta, notes }) => Promise }
+//   fields/actions empty and transcript null when notes are saved without AI.
 import React, { useEffect, useRef, useState } from 'react'
-import { runAudioBrief, holdWakeLock } from '../../lib/debriefAudio'
+import { runAudioBrief, holdWakeLock, summariseText } from '../../lib/debriefAudio'
 import { startRecording, isRecordingSupported } from '../../lib/micRecord'
 import { loadBoatVocab } from '../../lib/boatVocab'
 import { parseActionBullets } from '../../lib/meetings'
@@ -83,7 +92,9 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
   // download, and cleared the moment it is processed or discarded.
   const [orphan, setOrphan] = useState(null)
 
-  const [result, setResult] = useState(null) // { fields, transcript, meta, actions:[{…, keep}] }
+  const [result, setResult] = useState(null) // { fields, transcript, meta, actions:[{…, keep}], notes }
+  const [pasting, setPasting] = useState(false)
+  const [pasted, setPasted] = useState('')
   const [showTx, setShowTx] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -194,6 +205,7 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
       delete fields.actions
       setResult({
         fields,
+        notes: null,
         transcript: out.transcript,
         actions: proposed,
         truncated: !!out.truncated,
@@ -210,6 +222,45 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
       setErr((ex && ex.message) || String(ex))
       if (source === 'live') setOrphan(audio)
     } finally { setBusy(false); setStage(null) }
+  }
+
+  // Written notes → the same write-up. The model is told it is reading notes,
+  // not a recogniser's transcript, so it does not "correct" shorthand as if it
+  // were a mishearing.
+  async function summarisePasted() {
+    const text = pasted.trim()
+    if (!text) return
+    setErr(null); setBusy(true); setStage('summarise'); setPct(0.5)
+    try {
+      const out = await summariseText(
+        `[WRITTEN MEETING NOTES, typed by a team member — not a speech transcript. Abbreviations and shorthand are deliberate.]\n\n${text}`,
+        'meeting', vocabRef.current,
+      )
+      const fields = { ...out }
+      // The route's flags, not fields — see runAudioBrief.
+      const truncated = !!fields._truncated
+      delete fields._truncated
+      delete fields._cut_signals
+      const proposed = parseActionBullets(fields.actions).map((a) => ({ ...a, keep: true }))
+      delete fields.actions
+      setResult({
+        fields, notes: text, transcript: null, actions: proposed, truncated,
+        meta: { source: 'paste', processed_at: new Date().toISOString() },
+      })
+      setPasting(false); setPasted('')
+    } catch (ex) { setErr((ex && ex.message) || String(ex)) }
+    finally { setBusy(false); setStage(null) }
+  }
+
+  async function savePastedOnly() {
+    const text = pasted.trim()
+    if (!text) return
+    setSaving(true); setErr(null)
+    try {
+      await onSave({ fields: {}, actions: [], transcript: null, meta: null, notes: text })
+      setPasting(false); setPasted('')
+    } catch (ex) { setErr((ex && ex.message) || 'save failed') }
+    finally { setSaving(false) }
   }
 
   function downloadOrphan() {
@@ -231,6 +282,7 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
         actions: result.actions.filter((a) => a.keep && a.body.trim()).map(({ keep: _k, ...a }) => a),
         transcript: result.transcript,
         meta: result.meta,
+        notes: result.notes,
       })
       setResult(null); setShowTx(false)
     } catch (ex) { setErr((ex && ex.message) || 'save failed') }
@@ -249,6 +301,7 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
           Check numbers and directions against the transcript before saving — a reversed setting is the
           one mistake nobody catches by reading. Saving ADDS to anything already in the meeting; the audio has not been kept.
           {result.meta.durationSec ? ` ${hms(result.meta.durationSec * 1000)} of audio, ${result.transcript.length.toLocaleString()} characters of transcript.` : ''}
+          {result.notes ? ' Your pasted notes are saved as written in Meeting notes.' : ''}
         </div>
         {result.truncated && (
           <div style={{ color: '#FCD34D', fontSize: 12, marginBottom: 8 }}>
@@ -278,15 +331,22 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
           </div>
         ))}
         <div style={{ marginTop: 10 }}>
-          <button style={{ ...btn, fontSize: 11 }} onClick={() => setShowTx((v) => !v)}>{showTx ? 'Hide transcript' : 'Show transcript'}</button>
+          <button style={{ ...btn, fontSize: 11 }} onClick={() => setShowTx((v) => !v)}>
+            {showTx ? 'Hide' : 'Show'} {result.transcript ? 'transcript' : 'pasted notes'}
+          </button>
           {showTx && (
-            <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, color: '#CBD5E1', background: '#0A1929', border: '1px solid #1E3A5A', borderRadius: 8, padding: 8, marginTop: 6, maxHeight: 360, overflow: 'auto' }}>{result.transcript}</pre>
+            <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, color: '#CBD5E1', background: '#0A1929', border: '1px solid #1E3A5A', borderRadius: 8, padding: 8, marginTop: 6, maxHeight: 360, overflow: 'auto' }}>{result.transcript || result.notes}</pre>
           )}
         </div>
         {err && <div style={{ color: '#F87171', fontSize: 12, marginTop: 8 }}>{err}</div>}
         <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
           <button style={primary} disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save to meeting'}</button>
-          <button style={btn} disabled={saving} onClick={() => { if (confirm('Discard this write-up? The audio was not kept, so it cannot be redone without the original file.')) setResult(null) }}>Discard</button>
+          <button style={btn} disabled={saving} onClick={() => {
+            const msg = result.notes
+              ? 'Discard this write-up? Your pasted notes are discarded with it.'
+              : 'Discard this write-up? The audio was not kept, so it cannot be redone without the original file.'
+            if (confirm(msg)) setResult(null)
+          }}>Discard</button>
         </div>
       </div>
     )
@@ -319,6 +379,26 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
             <i style={{ display: 'block', height: '100%', width: `${Math.round(pct * 100)}%`, background: '#06B6D4', transition: 'width .15s' }} />
           </div>
         </div>
+      ) : pasting ? (
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 6 }}>Paste meeting notes</div>
+          <AutoTextarea autoFocus value={pasted} onChange={(e) => setPasted(e.target.value)}
+            placeholder="Paste or type the notes as written…"
+            style={{ width: '100%', minHeight: 140, background: '#071B2C', border: '1px solid #1E3A5A', color: '#E2E8F0', borderRadius: 8, padding: 8, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+            <button style={btn} disabled={!pasted.trim() || saving} onClick={savePastedOnly}>
+              {saving ? 'Saving…' : 'Save notes'}
+            </button>
+            <button style={{ ...primary, opacity: pasted.trim() ? 1 : 0.5 }} disabled={!pasted.trim()} onClick={summarisePasted}>
+              ✨ SSA AI Mistral summarise
+            </button>
+            <button style={btn} onClick={() => { setPasting(false); setPasted('') }}>Cancel</button>
+          </div>
+          <div style={{ fontSize: 11, color: '#8A97A9', marginTop: 6, lineHeight: 1.5 }}>
+            Save notes files them as written under Meeting notes. Summarise also fills Decisions, Discussion,
+            Open questions and Actions — you review it before anything is saved.
+          </div>
+        </div>
       ) : confirmFor ? (
         <div>
           <div style={{ fontSize: 13, color: '#E2E8F0', lineHeight: 1.5, marginBottom: 10 }}>
@@ -335,7 +415,7 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
         </div>
       ) : (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: isRecordingSupported() ? '1fr 1fr' : '1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : `repeat(${isRecordingSupported() ? 3 : 2}, 1fr)`, gap: 10 }}>
             {isRecordingSupported() && (
               <button onClick={() => press('live')} style={big('#EF4444')}>
                 <span style={{ fontSize: 18 }}>●</span> Start recording
@@ -344,9 +424,12 @@ export default function MeetingRecorder({ teamId, boatId, isMobile, onSave }) {
             <button onClick={() => press('upload')} style={big('#06B6D4')}>
               <span style={{ fontSize: 18 }}>⇪</span> Upload recording
             </button>
+            <button onClick={() => { setErr(null); setPasting(true) }} style={big('#A78BFA')}>
+              <span style={{ fontSize: 18 }}>📋</span> Paste meeting notes
+            </button>
           </div>
           <div style={{ fontSize: 11, color: '#8A97A9', marginTop: 8, lineHeight: 1.5 }}>
-            The audio is transcribed and written up into this meeting, then discarded — only the text is kept.
+            Recordings are transcribed and written up into this meeting, then the audio is discarded — only the text is kept.
             {isMobile ? ' Long recordings process faster on a laptop.' : ''}
           </div>
         </>
